@@ -1,49 +1,67 @@
-# FPTD4: Cyber-Resilient Enhanced Federated Physics-Informed TD3 with Adaptive Delay
+# FPTD4
 
-Reference implementation accompanying the paper *"FPTD4: Cyber-Resilient Enhanced Federated
-Physics-Informed TD3 with Adaptive Delay for Decentralized Voltage Control"* (Massaoudi &
-Ez Eddin). This repository is provided for reproducibility of the proposed method; it does not
-include the manuscript, figures, or tables.
+FPTD4 is a cyber-resilient federated physics-informed TD3 controller with an attack-aware adaptive policy delay for decentralised voltage control in distribution networks. `fptd4.py` is a single, self-contained implementation of the model:
 
-## What's here
+- a time-frequency-visual detector that classifies false data injection attacks (normal, false demand, bus replacement, noise injection, data loss) from the S-transform of per-bus voltage and AC-residual windows;
+- redirected control (normal-condition recovery, fake-attack defense, exchange-attack defense) that replaces or de-biases flagged measurements and passes the detector output to the controller;
+- a TD3 agent whose actor learns a bounded residual on a least-squares sensitivity action, with a cyber-aware reward, an attack-severity-dependent trust in the prior and an adaptive policy-update delay;
+- federated averaging with a damped server step, top-k or public-mask sparsification and optional differential-privacy noise.
 
-`FPTD4_Simulation_Results.ipynb` is a self-contained notebook implementing the full proposed
-framework end to end:
+The file contains the model only. The power system enters through a `Grid` (DER placement and voltage sensitivities) and a plant object with the small interface documented in the module.
 
-1. **IEEE bus system environments** (14-, 33-, 69-, 118-bus) built on `pandapower`, exposing a
-   Gym-like `reset()`/`step()` interface for AC power-flow-based voltage control.
-2. **Time-Frequency Visual (TFV) attack detector** — an S-Transform-based fingerprint extractor
-   feeding a deep classifier that identifies false data injection attack (FDIA) categories
-   (normal operation, false load, bus replacement, noise injection, data loss) in real time.
-3. **Redirected control strategies** — Normal Condition Recovery (NCR), Fake Attack Defense
-   (FAD), and Exchange Attack Defense (EAD) — that correct compromised control signals based on
-   the detector's output.
-4. **FPTD4 agent** — a Twin Delayed Deep Deterministic Policy Gradient (TD3) agent extended
-   with physics-informed action correction (Q-V sensitivity-based blending), a multi-objective
-   cyber-aware reward, and an attack-aware adaptive policy delay schedule.
-5. **Federated learning** — momentum-enhanced federated averaging with sample-weighted
-   aggregation, gradient compression, and differential-privacy noise injection for
-   privacy-preserving multi-region training.
-6. **Training and evaluation engine**, including the ablation study over individual FPTD4
-   components and the sensitivity analysis of the adaptive policy delay under varying attack
-   intensities.
+## Install
 
-Running the notebook top to bottom trains and evaluates the agents from scratch and reproduces
-the experiments reported in the paper; no precomputed results, figures, or tables are checked
-into this repository.
+Tested with Python 3.13. The only dependencies are `numpy`, `scipy` and `torch`:
 
-## Requirements
-
-See `requirements.txt`. A CUDA-capable GPU is optional; the notebook falls back to CPU
-execution automatically.
+```bash
+pip install numpy scipy torch
+```
 
 ## Usage
 
-```bash
-pip install -r requirements.txt
-jupyter notebook FPTD4_Simulation_Results.ipynb
+```python
+from fptd4 import FPTD4, Grid
+
+# der_bus: (m,) DER bus indices; monitored: (n,) boolean mask; gq: (n, m) dV/dQ in p.u./MVAr; s_rated in MVA
+grid = Grid(der_bus=der_bus, monitored=monitored, gq=gq, s_rated=s_rated)
+model = FPTD4(grid)
+
+# fit and calibrate the detector (windows are (B, 32) arrays; labels 0 = normal, 1..4 = attack category)
+model.fit_detector(vw, rw, y, val=(vw_val, rw_val, y_val))
+model.calibrate(plant, validation_seeds)            # flag threshold chosen by closed-loop voltage deviation
+
+# federated training: one plant per client, aggregation every 10 episodes
+model.fit_controller([plant_a, plant_b, plant_c], n_episodes=200, seed=0)
+
+# scoring
+probabilities = model.score_windows(vw_new, rw_new)   # (B, 5) attack-category probabilities
+metrics = model.evaluate(plant, test_seeds)            # success rate, violation rate, voltage deviation
+
+# deployment, one control step at a time
+model.reset(obs, plant.q_set, plant.qlim)
+action = model.act()                                    # in [-1, 1]^m, fraction of the reactive capability
+model.observe(next_obs, plant.q_set, plant.qlim)
 ```
 
-Run the cells sequentially. Each experiment section is self-contained and can also be run
-independently after the shared environment, detector, and agent definitions in the earlier
-cells have been executed.
+## Headline result
+
+On the IEEE 33-bus feeder under measurement-level false data injection (20 training seeds, 100 held-out scenarios), FPTD4 reaches a mean voltage deviation of 7.46 ± 0.07 × 10⁻³ p.u. and a success rate of 97.7 ± 0.6 %, against 11.88 ± 0.75 × 10⁻³ p.u. and 83.3 ± 5.9 % for TD3 (Holm-corrected p < 10⁻¹²), and it outperforms DDPG, SAC and PPO as well. A model-based sensitivity controller that uses the same network model reaches a comparable 7.2–7.5 × 10⁻³ p.u., so the gain over the learned baselines comes mainly from the physics prior.
+
+## Citation
+
+```bibtex
+@article{massaoudi2026fptd4,
+  title  = {FPTD4: A Cyber-Resilient Enhanced Federated Physics-Informed TD3 with Adaptive Delay for Decentralized Voltage Control},
+  author = {Massaoudi, Mohamed and Ez Eddin, Maymouna},
+  year   = {2026},
+  note   = {Manuscript under review}
+}
+```
+
+## License
+
+MIT. See `LICENSE`.
+
+## Contact
+
+Mohamed Massaoudi, mohamed.massaoudi@tamu.edu
